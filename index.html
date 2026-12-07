@@ -1,0 +1,1425 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>МОНО — планировщик задач</title>
+<style>
+/* ============ TOKENS ============ */
+:root{
+  --bg:#040404;
+  --ink:#f4f4f4;
+  --dim:rgba(255,255,255,.58);
+  --dimmer:rgba(255,255,255,.34);
+  --line:rgba(255,255,255,.10);
+  --line2:rgba(255,255,255,.22);
+  --grad:linear-gradient(115deg,#ffffff 0%,#d6d6d6 32%,#8f8f8f 66%,#3d3d3d 100%);
+  --grad-soft:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,.015));
+  --r:18px;
+  --shadow:0 24px 60px rgba(0,0,0,.65);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  min-height:100vh;
+  color:var(--ink);
+  font:15px/1.55 "Inter","Segoe UI",system-ui,-apple-system,sans-serif;
+  background:
+    radial-gradient(1100px 680px at 10% -12%, rgba(255,255,255,.11), transparent 60%),
+    radial-gradient(900px 620px at 92% -4%, rgba(255,255,255,.07), transparent 55%),
+    radial-gradient(1200px 900px at 50% 118%, rgba(255,255,255,.06), transparent 62%),
+    var(--bg);
+  overflow-x:hidden;
+}
+::selection{background:#fff;color:#000}
+canvas#fx{position:fixed;inset:0;z-index:0;pointer-events:none;opacity:.85}
+.grain{
+  position:fixed;inset:0;z-index:9998;pointer-events:none;opacity:.05;mix-blend-mode:overlay;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='220' height='220' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+.vignette{position:fixed;inset:0;z-index:1;pointer-events:none;
+  background:radial-gradient(120% 90% at 50% 45%, transparent 45%, rgba(0,0,0,.75) 100%)}
+.wrap{position:relative;z-index:2;max-width:1240px;margin:0 auto;padding:0 26px 90px}
+
+/* ============ TYPO ============ */
+.outline{
+  color:transparent;
+  -webkit-text-stroke:1.5px rgba(255,255,255,.92);
+  font-weight:800;letter-spacing:-.03em;
+}
+@supports not ((-webkit-text-stroke:1px #fff) or (text-stroke:1px #fff)){ .outline{color:#fff} }
+.grad-text{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.eyebrow{
+  font-size:11px;letter-spacing:.32em;text-transform:uppercase;color:var(--dimmer);
+  display:flex;align-items:center;gap:12px;
+}
+.eyebrow::after{content:"";flex:1;height:1px;background:linear-gradient(90deg,var(--line2),transparent)}
+
+/* ============ TOPBAR ============ */
+.topbar{
+  position:sticky;top:0;z-index:60;
+  display:flex;align-items:center;gap:18px;flex-wrap:wrap;
+  padding:16px 26px;margin:0 -26px 34px;
+  background:rgba(4,4,4,.72);backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--line);
+}
+.logo{display:flex;align-items:center;gap:12px;font-weight:800;letter-spacing:.22em;font-size:14px}
+.logo .mark{
+  width:34px;height:34px;border:1.5px solid #fff;border-radius:10px;
+  display:grid;place-items:center;font-size:15px;
+  background:var(--grad);color:#000;box-shadow:0 0 26px rgba(255,255,255,.28);
+}
+.topbar .spacer{flex:1}
+.search{
+  position:relative;display:flex;align-items:center;
+  border:1px solid var(--line2);border-radius:999px;background:rgba(255,255,255,.04);
+  padding:0 14px;height:40px;min-width:230px;transition:.25s;
+}
+.search:focus-within{border-color:#fff;box-shadow:0 0 26px rgba(255,255,255,.18)}
+.search input{background:none;border:0;outline:0;color:var(--ink);font-size:13.5px;width:100%}
+.search input::placeholder{color:var(--dimmer)}
+.search kbd{
+  font:600 10px/1 monospace;border:1px solid var(--line2);border-radius:5px;
+  padding:3px 5px;color:var(--dimmer)
+}
+
+/* ============ BUTTONS ============ */
+.btn{
+  appearance:none;cursor:pointer;border:1px solid var(--line2);
+  background:rgba(255,255,255,.04);color:var(--ink);
+  padding:.72rem 1.15rem;border-radius:999px;
+  font:700 11px/1 "Inter",system-ui,sans-serif;letter-spacing:.14em;text-transform:uppercase;
+  transition:.22s cubic-bezier(.2,.7,.3,1);position:relative;overflow:hidden;
+  display:inline-flex;align-items:center;gap:8px;white-space:nowrap;
+}
+.btn:hover{transform:translateY(-2px);border-color:#fff;background:#fff;color:#000;box-shadow:0 12px 34px rgba(255,255,255,.22)}
+.btn:active{transform:translateY(0) scale(.97)}
+.btn.solid{background:var(--grad);color:#000;border-color:transparent}
+.solid:hover{box-shadow:0 14px 40px rgba(255,255,255,.34)}
+.btn.danger:hover{background:#fff;color:#000;box-shadow:0 12px 34px rgba(255,255,255,.2)}
+.btn.sm{padding:.5rem .8rem;font-size:10px;letter-spacing:.1em}
+.btn.icon{padding:.55rem;width:34px;height:34px;justify-content:center;border-radius:10px}
+.btn[disabled]{opacity:.35;pointer-events:none}
+.btn .dot{width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 10px currentColor}
+
+/* ============ HERO ============ */
+.hero{padding:46px 0 40px;position:relative}
+.hero h1{font-size:clamp(46px,8.4vw,116px);line-height:.92;text-transform:uppercase}
+.hero h1 span{display:block}
+.hero .sub{
+  max-width:640px;margin-top:26px;color:var(--dim);font-size:16.5px;
+  border-left:2px solid var(--line2);padding-left:18px;
+}
+.hero-cta{display:flex;gap:12px;flex-wrap:wrap;margin-top:32px}
+.badge-row{display:flex;gap:10px;flex-wrap:wrap;margin-top:34px}
+.badge{
+  border:1px solid var(--line);border-radius:999px;padding:.45rem .85rem;
+  font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dim);
+  background:var(--grad-soft);
+}
+.badge b{color:#fff}
+
+/* ============ PANEL ============ */
+.panel{
+  border:1px solid var(--line);border-radius:var(--r);
+  background:var(--grad-soft);backdrop-filter:blur(10px);
+  box-shadow:var(--shadow);position:relative;overflow:hidden;
+}
+.panel::before{
+  content:"";position:absolute;inset:0 0 auto 0;height:1px;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.55),transparent);
+}
+.panel-h{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  padding:18px 22px;border-bottom:1px solid var(--line);
+}
+.panel-h h2{font-size:13px;letter-spacing:.2em;text-transform:uppercase;font-weight:800}
+.panel-h .spacer{flex:1}
+
+/* ============ STATS ============ */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:14px;margin-bottom:26px}
+.stat{
+  border:1px solid var(--line);border-radius:16px;padding:18px;
+  background:var(--grad-soft);position:relative;overflow:hidden;transition:.3s;
+}
+.stat:hover{transform:translateY(-4px);border-color:var(--line2);box-shadow:0 20px 44px rgba(0,0,0,.6)}
+.stat .k{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--dimmer)}
+.stat .v{font-size:40px;font-weight:800;letter-spacing:-.04em;margin-top:8px;line-height:1}
+.stat .v small{font-size:16px;color:var(--dim);margin-left:3px}
+.stat .bar{height:3px;background:rgba(255,255,255,.12);border-radius:3px;margin-top:14px;overflow:hidden}
+.stat .bar i{display:block;height:100%;background:var(--grad);transition:width .6s cubic-bezier(.2,.8,.2,1)}
+.stat.hot::after{
+  content:"";position:absolute;right:-40px;top:-40px;width:120px;height:120px;border-radius:50%;
+  background:radial-gradient(circle,rgba(255,255,255,.22),transparent 70%);
+}
+
+/* ============ COMPOSER ============ */
+.composer{display:grid;grid-template-columns:1.6fr repeat(3,1fr) auto;gap:12px;padding:20px 22px;align-items:end}
+.field{display:flex;flex-direction:column;gap:7px;min-width:0}
+.field label{font-size:9.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--dimmer)}
+.input,select.input,textarea.input{
+  background:rgba(255,255,255,.04);border:1px solid var(--line2);border-radius:12px;
+  color:var(--ink);padding:.78rem .9rem;font:500 14px/1.2 inherit;outline:0;transition:.22s;width:100%;
+}
+.input:focus{border-color:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.1)}
+.input::placeholder{color:var(--dimmer)}
+select.input option{background:#0b0b0b;color:#fff}
+input[type=date].input{color-scheme:dark}
+
+/* range */
+input[type=range]{
+  -webkit-appearance:none;appearance:none;width:100%;height:4px;border-radius:4px;
+  background:linear-gradient(90deg,#fff var(--p,0%),rgba(255,255,255,.16) var(--p,0%));
+  outline:0;cursor:pointer;
+}
+input[type=range]::-webkit-slider-thumb{
+  -webkit-appearance:none;width:16px;height:16px;border-radius:50%;
+  background:#fff;border:3px solid #000;box-shadow:0 0 14px rgba(255,255,255,.7);transition:.2s;
+}
+input[type=range]::-webkit-slider-thumb:hover{transform:scale(1.25)}
+input[type=range]::-moz-range-thumb{width:14px;height:14px;border-radius:50%;background:#fff;border:3px solid #000}
+
+/* ============ TOOLBAR ============ */
+.toolbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:16px 22px;border-bottom:1px solid var(--line)}
+.chip{
+  border:1px solid var(--line);background:rgba(255,255,255,.03);color:var(--dim);
+  border-radius:999px;padding:.5rem .95rem;font:700 10.5px/1 inherit;
+  letter-spacing:.12em;text-transform:uppercase;cursor:pointer;transition:.2s;
+}
+.chip:hover{border-color:#fff;color:#fff;transform:translateY(-2px)}
+.chip.on{background:var(--grad);color:#000;border-color:transparent;box-shadow:0 8px 24px rgba(255,255,255,.22)}
+.chip .n{opacity:.6;margin-left:6px}
+.toolbar .spacer{flex:1}
+.sep{width:1px;height:26px;background:var(--line)}
+
+/* ============ TASK LIST ============ */
+.list{display:flex;flex-direction:column;gap:12px;padding:18px 22px 24px}
+.task{
+  border:1px solid var(--line);border-radius:16px;padding:16px 18px;
+  background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));
+  display:grid;grid-template-columns:auto 1fr auto;gap:16px;align-items:center;
+  transition:.28s cubic-bezier(.2,.7,.3,1);position:relative;overflow:hidden;
+  animation:slide .45s cubic-bezier(.2,.8,.2,1) both;
+}
+@keyframes slide{from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:none}}
+.task::after{
+  content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--grad);opacity:.85;
+}
+.task:hover{border-color:var(--line2);transform:translateX(5px);box-shadow:0 18px 46px rgba(0,0,0,.6)}
+.task.done{opacity:.5}
+.task.done .t-title{text-decoration:line-through;color:var(--dim)}
+.task.prio-high::after{background:linear-gradient(180deg,#fff,#9a9a9a);box-shadow:0 0 18px rgba(255,255,255,.7)}
+.task.prio-low::after{opacity:.35}
+.task.sel{border-color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.35),0 18px 46px rgba(0,0,0,.6)}
+
+.check{
+  width:26px;height:26px;border:1.5px solid var(--line2);border-radius:8px;cursor:pointer;
+  display:grid;place-items:center;transition:.2s;flex:none;background:rgba(255,255,255,.03);
+}
+.check:hover{border-color:#fff;box-shadow:0 0 16px rgba(255,255,255,.3)}
+.check.on{background:var(--grad);border-color:transparent}
+.check.on::after{content:"✓";color:#000;font-size:15px;font-weight:900}
+
+.t-main{min-width:0}
+.t-top{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.t-title{font-size:16.5px;font-weight:700;letter-spacing:-.01em;word-break:break-word}
+.tag{
+  font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;
+  border:1px solid var(--line2);border-radius:999px;padding:.28rem .6rem;color:var(--dim);
+}
+.tag.p-high{background:#fff;color:#000;border-color:#fff;font-weight:800}
+.tag.over{background:rgba(255,255,255,.14);border-color:#fff;color:#fff}
+.t-meta{display:flex;gap:14px;flex-wrap:wrap;margin-top:8px;font-size:11.5px;color:var(--dimmer);letter-spacing:.06em}
+.t-meta b{color:var(--dim);font-weight:600}
+.t-prog{display:flex;align-items:center;gap:12px;margin-top:13px}
+.t-prog .track{flex:1;height:6px;border-radius:6px;background:rgba(255,255,255,.11);overflow:hidden;min-width:90px}
+.t-prog .track i{display:block;height:100%;background:var(--grad);box-shadow:0 0 16px rgba(255,255,255,.55);transition:width .55s cubic-bezier(.2,.8,.2,1)}
+.t-prog .pct{font:800 13px/1 monospace;letter-spacing:.05em;min-width:42px;text-align:right}
+.t-prog input[type=range]{max-width:150px}
+
+.t-side{display:flex;flex-direction:column;align-items:flex-end;gap:10px}
+.t-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;max-width:330px}
+
+.empty{
+  text-align:center;padding:70px 20px;border:1px dashed var(--line2);border-radius:16px;
+}
+.empty .big{font-size:64px;line-height:1;margin-bottom:16px}
+.empty h3{font-size:24px;letter-spacing:-.02em;margin-bottom:8px}
+.empty p{color:var(--dimmer);font-size:14px}
+
+/* ============ OVERALL RING ============ */
+.overall{display:flex;gap:26px;align-items:center;padding:22px;flex-wrap:wrap}
+.ring{position:relative;width:150px;height:150px;flex:none}
+.ring svg{transform:rotate(-90deg);width:100%;height:100%}
+.ring circle{fill:none;stroke-width:11;stroke-linecap:round}
+.ring .bgc{stroke:rgba(255,255,255,.11)}
+.ring .fg{stroke:url(#g1);transition:stroke-dasharray .8s cubic-bezier(.2,.8,.2,1);filter:drop-shadow(0 0 10px rgba(255,255,255,.55))}
+.ring .num{position:absolute;inset:0;display:grid;place-items:center;font-size:34px;font-weight:800;letter-spacing:-.04em}
+.ring .num small{font-size:15px;opacity:.6}
+.overall .info{flex:1;min-width:230px}
+.overall .info h4{font-size:20px;margin-bottom:8px;letter-spacing:-.02em}
+.overall .info p{color:var(--dim);font-size:14px;margin-bottom:14px}
+.mini-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:10px}
+.mini{border:1px solid var(--line);border-radius:12px;padding:11px 13px;background:rgba(255,255,255,.03)}
+.mini .k{font-size:9.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--dimmer)}
+.mini .v{font-size:21px;font-weight:800;margin-top:4px}
+
+/* ============ FOOTER ============ */
+footer{
+  margin-top:46px;padding-top:26px;border-top:1px solid var(--line);
+  display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;
+  font-size:11.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--dimmer);
+}
+footer b{color:var(--dim)}
+
+/* ============ LOCK ============ */
+.lock{
+  position:fixed;inset:0;z-index:500;display:grid;place-items:center;padding:22px;
+  background:
+    radial-gradient(900px 600px at 20% -10%, rgba(255,255,255,.12), transparent 60%),
+    radial-gradient(800px 600px at 90% 110%, rgba(255,255,255,.08), transparent 60%),
+    #020202;
+  backdrop-filter:blur(12px);animation:fade .35s ease;
+}
+.lock.off{display:none}
+.lock-\boxed{
+  width:min(430px,100%);border:1px solid var(--line2);border-radius:26px;
+  padding:38px 32px;text-align:center;position:relative;overflow:hidden;
+  background:linear-gradient(180deg,#101010,#040404);
+  box-shadow:0 50px 110px rgba(0,0,0,.9);animation:pop .4s cubic-bezier(.2,.9,.3,1.15);
+}
+.lock-box::before{
+  content:"";position:absolute;inset:0 0 auto 0;height:1px;
+  background:linear-gradient(90deg,transparent,#fff,transparent);
+}
+.lock-mark{
+  width:58px;height:58px;margin:0 auto 18px;border:1.5px solid #fff;border-radius:16px;
+  display:grid;place-items:center;font-size:26px;background:var(--grad);color:#000;
+  box-shadow:0 0 40px rgba(255,255,255,.35);
+}
+.lock-box h2{font-size:54px;line-height:1;text-transform:uppercase;margin:14px 0 10px}
+.lock-sub{color:var(--dim);font-size:13.5px;margin-bottom:24px}
+.lock form{display:grid;gap:12px}
+.lock-remember{
+  display:flex;align-items:center;gap:9px;font-size:12px;color:var(--dimmer);
+  letter-spacing:.08em;cursor:pointer;justify-content:center;margin-top:2px;
+}
+.lock-remember input{accent-color:#fff;width:15px;height:15px}
+.link{
+  background:none;border:0;color:var(--dimmer);font-size:11.5px;letter-spacing:.1em;
+  text-transform:uppercase;cursor:pointer;margin-top:18px;text-decoration:underline;
+  text-underline-offset:4px;transition:.2s;
+}
+.link:hover{color:#fff}
+.lock-hint{min-height:20px;margin-top:14px;font-size:12.5px;color:#fff;letter-spacing:.06em}
+.lock.shake .lock-\boxed{animation:shake .4s}
+@keyframes shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-12px)}40%{transform:translateX(10px)}60%{transform:translateX(-7px)}80%{transform:translateX(5px)}}
+
+/* ============ NOTICE ============ */
+.notice{
+  display:flex;align-items:center;gap:14px;flex-wrap:wrap;
+  border:1px dashed var(--line2);border-radius:14px;padding:14px 18px;margin-bottom:24px;
+  background:rgba(255,255,255,.05);font-size:13.5px;color:var(--dim);
+  animation:slide .4s ease both;
+}
+.notice b{color:#fff}
+.notice .spacer{flex:1}
+
+/* ============ MODAL ============ */
+.modal{
+  position:fixed;inset:0;z-index:200;display:none;place-items:center;padding:22px;
+  background:rgba(0,0,0,.78);backdrop-filter:blur(8px);
+}
+.modal.on{display:grid;animation:fade .25s ease}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.modal .\boxed{
+  width:min(560px,100%);border:1px solid var(--line2);border-radius:22px;
+  background:linear-gradient(180deg,#0d0d0d,#050505);box-shadow:0 40px 90px rgba(0,0,0,.8);
+  animation:pop .3s cubic-bezier(.2,.9,.3,1.2);overflow:hidden;
+}
+@keyframes pop{from{opacity:0;transform:scale(.94) translateY(16px)}to{opacity:1;transform:none}}
+.modal .box .panel-h{border-bottom:1px solid var(--line)}
+.modal .body{padding:22px;display:grid;gap:14px}
+.modal .foot{display:flex;gap:10px;justify-content:flex-end;padding:0 22px 22px}
+.keys{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.key{display:flex;align-items:center;gap:12px;border:1px solid var(--line);border-radius:12px;padding:11px 13px;font-size:13px;color:var(--dim)}
+.key kbd{
+  font:700 11px/1 monospace;background:var(--grad);color:#000;border-radius:6px;
+  padding:6px 9px;min-width:34px;text-align:center;box-shadow:0 4px 14px rgba(255,255,255,.25)
+}
+
+/* ============ TOAST ============ */
+.toasts{position:fixed;right:22px;bottom:22px;z-index:300;display:flex;flex-direction:column;gap:10px}
+.toast{
+  border:1px solid var(--line2);border-radius:14px;padding:13px 18px;min-width:250px;
+  background:linear-gradient(180deg,#111,#050505);box-shadow:0 20px 50px rgba(0,0,0,.7);
+  font-size:13.5px;animation:toastIn .35s cubic-bezier(.2,.9,.3,1.2) both;
+  display:flex;align-items:center;gap:11px;
+}
+.toast .d{width:7px;height:7px;border-radius:50%;background:#fff;box-shadow:0 0 12px #fff;flex:none}
+.toast.out{animation:toastOut .3s ease forwards}
+@keyframes toastIn{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+@keyframes toastOut{to{opacity:0;transform:translateX(40px)}}
+
+/* ============ SCROLLBAR ============ */
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:#000}
+::-webkit-scrollbar-thumb{background:#2a2a2a;border-radius:10px;border:2px solid #000}
+::-webkit-scrollbar-thumb:hover{background:#fff}
+
+/* ============ RESPONSIVE ============ */
+@media(max-width:1000px){
+  .composer{grid-template-columns:1fr 1fr}
+  .composer .field:first-child{grid-column:1/-1}
+}
+@media(max-width:760px){
+  .wrap{padding:0 16px 70px}
+  .topbar{margin:0 -16px 26px;padding:14px 16px;gap:10px}
+  .search{min-width:100%;order:3}
+  .composer{grid-template-columns:1fr}
+  .task{grid-template-columns:auto 1fr;gap:12px}
+  .t-side{grid-column:1/-1;align-items:stretch}
+  .t-actions{max-width:none;justify-content:flex-start}
+  .t-prog input[type=range]{display:none}
+  .keys{grid-template-columns:1fr}
+  .hero{padding:26px 0}
+}
+</style>
+</head>
+<body>
+
+<canvas id="fx"></canvas>
+<div class="vignette"></div>
+<div class="grain"></div>
+
+<!-- ================= LOCK ================= -->
+<div class="lock off" id="lock">
+  <div class="lock-box">
+    <div class="lock-mark">◆</div>
+    <div class="eyebrow" style="justify-content:center">Закрытый доступ</div>
+    <h2 class="outline" id="lockTitle">ВХОД</h2>
+    <p class="lock-sub" id="lockSub">Сайт защищён паролем. Введи его, чтобы продолжить.</p>
+    <form id="lockForm" autocomplete="off">
+      <input class="input" type="password" id="lockPass" placeholder="Пароль" autocomplete="off">
+      <input class="input" type="password" id="lockPass2" placeholder="Повтори пароль" autocomplete="off" style="display:none">
+      <label class="lock-remember"><input type="checkbox" id="lockRemember" checked> Запомнить на этом устройстве</label>
+      <button class="btn solid" type="submit" id="lockBtn" style="justify-content:center">Войти</button>
+    </form>
+    <div class="lock-hint" id="lockHint"></div>
+    <button class="link" id="lockForgot">Забыл пароль — сбросить данные</button>
+  </div>
+</div>
+
+<div class="wrap">
+
+  <!-- ================= TOPBAR ================= -->
+  <header class="topbar">
+    <div class="logo"><span class="mark">◆</span> МОНО<span style="color:var(--dimmer)">/PLANNER</span></div>
+    <div class="spacer"></div>
+    <div class="search">
+      <span style="color:var(--dimmer);margin-right:9px">⌕</span>
+      <input id="q" type="search" placeholder="Поиск задачи…">
+      <kbd>/</kbd>
+    </div>
+    <button class="btn sm" id="btnStats">▤ Сводка</button>
+    <button class="btn sm" id="btnKeys">⌨ Клавиши</button>
+    <button class="btn sm" id="btnLock" title="Заблокировать">🔒 Блок</button>
+    <button class="btn sm solid" id="btnFocusAdd">＋ Новая</button>
+  </header>
+
+  <!-- ================= NOTICE ================= -->
+  <div class="notice" id="notice" style="display:none">
+    <span>⚠ <b>Данные не найдены</b> на этом устройстве — восстанови задачи из резервной копии.</span>
+    <span class="spacer"></span>
+    <button class="btn sm" id="noticeImport">⇩ Восстановить из файла</button>
+    <button class="btn sm" id="noticeHide">✕ Скрыть</button>
+  </div>
+
+  <!-- ================= HERO ================= -->
+  <section class="hero">
+    <div class="eyebrow">Личный контроль · <span id="today">—</span></div>
+    <h1 style="margin-top:22px">
+      <span class="outline">ПЛАН</span>
+      <span class="grad-text">ВЫПОЛНЕНО</span>
+      <span class="outline">НА 100%</span>
+    </h1>
+    <p class="sub">
+      Монохромный планировщик задач с процентом выполнения, приоритетами, дедлайнами,
+      статистикой и полным контролем. Всё хранится локально в твоём браузере.
+    </p>
+    <div class="hero-cta">
+      <button class="btn solid" id="btnAddHero">＋ Добавить задачу</button>
+      <button class="btn" id="btnAllDone">✓ Отметить всё выполненным</button>
+      <button class="btn" id="btnBackup">⇩ Бэкап в файл</button>
+      <button class="btn" id="btnAuto">⏱ Автобэкап: ВКЛ</button>
+      <button class="btn" id="btnImport">⇧ Восстановить</button>
+      <button class="btn" id="btnReport">⧉ Копировать отчёт</button>
+      <button class="btn danger" id="btnReset">↺ Сбросить</button>
+    </div>
+    <div class="badge-row">
+      <span class="badge">Задач: <b id="bTotal">0</b></span>
+      <span class="badge">Готово: <b id="bDone">0</b></span>
+      <span class="badge">Средний %: <b id="bAvg">0%</b></span>
+      <span class="badge">Просрочено: <b id="bLate">0</b></span>
+      <span class="badge">Режим: <b>МОНОХРОМ</b></span>
+      <span class="badge">Сохранение: <b>AUTO</b></span>
+    </div>
+  </section>
+
+  <!-- ================= STATS ================= -->
+  <section class="stats" id="statsGrid">
+    <div class="stat hot">
+      <div class="k">Всего задач</div>
+      <div class="v" id="sTotal">0</div>
+      <div class="bar"><i id="sTotalBar" style="width:0%"></i></div>
+    </div>
+    <div class="stat">
+      <div class="k">Завершено</div>
+      <div class="v" id="sDone">0</div>
+      <div class="bar"><i id="sDoneBar" style="width:0%"></i></div>
+    </div>
+    <div class="stat">
+      <div class="k">В процессе</div>
+      <div class="v" id="sActive">0</div>
+      <div class="bar"><i id="sActiveBar" style="width:0%"></i></div>
+    </div>
+    <div class="stat">
+      <div class="k">Просрочено</div>
+      <div class="v" id="sLate">0</div>
+      <div class="bar"><i id="sLateBar" style="width:0%"></i></div>
+    </div>
+    <div class="stat">
+      <div class="k">Общий прогресс</div>
+      <div class="v" id="sAvg">0<small>%</small></div>
+      <div class="bar"><i id="sAvgBar" style="width:0%"></i></div>
+    </div>
+  </section>
+
+  <!-- ================= OVERALL ================= -->
+  <section class="panel" style="margin-bottom:26px" id="overallPanel">
+    <div class="panel-h">
+      <h2>◉ Общая готовность</h2>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnShuffle">⇄ Перемешать</button>
+      <button class="btn sm" id="btnSortDate">⇅ Сортировка</button>
+    </div>
+    <div class="overall">
+      <div class="ring">
+        <svg viewBox="0 0 120 120">
+          <defs>
+            <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="55%" stop-color="#c9c9c9"/>
+              <stop offset="100%" stop-color="#4a4a4a"/>
+            </linearGradient>
+          </defs>
+          <circle class="bgc" cx="60" cy="60" r="52"/>
+          <circle class="fg" id="ringFg" cx="60" cy="60" r="52" stroke-dasharray="0 327"/>
+        </svg>
+        <div class="num"><span id="ringNum">0</span><small>%</small></div>
+      </div>
+      <div class="info">
+        <h4 id="overallTitle">Начни с первой задачи</h4>
+        <p id="overallText">Добавь задачу и двигай ползунок прогресса — кольцо и статистика обновятся мгновенно.</p>
+        <div class="mini-grid">
+          <div class="mini"><div class="k">Высокий приор.</div><div class="v" id="mHigh">0</div></div>
+          <div class="mini"><div class="k">Средний</div><div class="v" id="mMid">0</div></div>
+          <div class="mini"><div class="k">Низкий</div><div class="v" id="mLow">0</div></div>
+          <div class="mini"><div class="k">Категорий</div><div class="v" id="mCats">0</div></div>
+          <div class="mini"><div class="k">Дедлайн сегодня</div><div class="v" id="mToday">0</div></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= COMPOSER ================= -->
+  <section class="panel" id="addPanel" style="margin-bottom:26px">
+    <div class="panel-h">
+      <h2>＋ Новая задача</h2>
+      <div class="spacer"></div>
+      <span style="font-size:11px;letter-spacing:.14em;color:var(--dimmer)">ENTER — быстрое добавление</span>
+    </div>
+    <form class="composer" id="addForm">
+      <div class="field">
+        <label>Название</label>
+        <input class="input" id="fTitle" placeholder="Что нужно сделать?" maxlength="120" required>
+      </div>
+      <div class="field">
+        <label>Категория</label>
+        <select class="input" id="fCat">
+          <option>Работа</option><option>Учёба</option><option>Личное</option>
+          <option>Здоровье</option><option>Финансы</option><option>Проект</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Приоритет</label>
+        <select class="input" id="fPrio">
+          <option value="high">Высокий</option>
+          <option value="mid" selected>Средний</option>
+          <option value="low">Низкий</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Дедлайн</label>
+        <input class="input" type="date" id="fDue">
+      </div>
+      <div class="field" style="min-width:170px">
+        <label>Стартовый %: <b id="fPctVal" style="color:#fff">0</b></label>
+        <input type="range" id="fPct" min="0" max="100" value="0" style="--p:0%">
+      </div>
+      <button class="btn solid" type="submit" style="height:46px">＋ Добавить</button>
+    </form>
+  </section>
+
+  <!-- ================= BOARD ================= -->
+  <section class="panel">
+    <div class="panel-h">
+      <h2>▦ Список задач</h2>
+      <span class="tag" id="counter">0 / 0</span>
+      <div class="spacer"></div>
+      <button class="btn sm" id="btnExpandAll">⤢ Все 100%</button>
+      <button class="btn sm" id="btnCollapseAll">⤡ Все 0%</button>
+      <button class="btn sm" id="btnClearDone">🧹 Очистить готовые</button>
+      <button class="btn sm danger" id="btnDelSel">✕ Удалить выбранные</button>
+    </div>
+
+    <div class="toolbar">
+      <button class="chip on" data-status="all">Все <span class="n" id="cAll">0</span></button>
+      <button class="chip" data-status="active">В работе <span class="n" id="cActive">0</span></button>
+      <button class="chip" data-status="done">Готово <span class="n" id="cDone">0</span></button>
+      <button class="chip" data-status="late">Просрочено <span class="n" id="cLate">0</span></button>
+      <span class="sep"></span>
+      <button class="chip on" data-cat="all">Все категории</button>
+      <button class="chip" data-cat="Работа">Работа</button>
+      <button class="chip" data-cat="Учёба">Учёба</button>
+      <button class="chip" data-cat="Личное">Личное</button>
+      <button class="chip" data-cat="Здоровье">Здоровье</button>
+      <button class="chip" data-cat="Финансы">Финансы</button>
+      <button class="chip" data-cat="Проект">Проект</button>
+      <span class="spacer"></span>
+      <select class="input" id="sortSel" style="width:auto;padding:.55rem .8rem;font-size:12px">
+        <option value="created">Сортировка: новые</option>
+        <option value="due">Сортировка: дедлайн</option>
+        <option value="pct-desc">Сортировка: прогресс ↓</option>
+        <option value="pct-asc">Сортировка: прогресс ↑</option>
+        <option value="prio">Сортировка: приоритет</option>
+        <option value="title">Сортировка: алфавит</option>
+      </select>
+      <button class="btn sm" id="btnSelectAll">☑ Выбрать все</button>
+    </div>
+
+    <div class="list" id="list"></div>
+  </section>
+
+  <footer>
+    <div>МОНО / PLANNER · <b>чёрный · белый · градиент</b></div>
+    <div>Хранение: <b>localStorage</b> · Задач: <b id="fCount">0</b></div>
+    <div>Горячая клавиша <b>?</b> — список команд</div>
+  </footer>
+</div>
+
+<!-- ================= MODAL: EDIT ================= -->
+<div class="modal" id="editModal">
+  <div class="box">
+    <div class="panel-h"><h2>✎ Редактирование</h2><div class="spacer"></div>
+      <button class="btn icon sm" data-close>✕</button></div>
+    <div class="body">
+      <div class="field"><label>Название</label><input class="input" id="eTitle" maxlength="120"></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+        <div class="field"><label>Категория</label>
+          <select class="input" id="eCat">
+            <option>Работа</option><option>Учёба</option><option>Личное</option>
+            <option>Здоровье</option><option>Финансы</option><option>Проект</option>
+          </select>
+        </div>
+        <div class="field"><label>Приоритет</label>
+          <select class="input" id="ePrio">
+            <option value="high">Высокий</option><option value="mid">Средний</option><option value="low">Низкий</option>
+          </select>
+        </div>
+        <div class="field"><label>Дедлайн</label><input class="input" type="date" id="eDue"></div>
+        <div class="field"><label>Прогресс: <b id="ePctVal" style="color:#fff">0%</b></label>
+          <input type="range" id="ePct" min="0" max="100" value="0" style="--p:0%"></div>
+      </div>
+      <div class="field"><label>Заметка</label><textarea class="input" id="eNote" rows="3" placeholder="Детали, ссылки, мысли…"></textarea></div>
+    </div>
+    <div class="foot">
+      <button class="btn" data-close>Отмена</button>
+      <button class="btn solid" id="eSave">✓ Сохранить</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= MODAL: KEYS ================= -->
+<div class="modal" id="keysModal">
+  <div class="box">
+    <div class="panel-h"><h2>⌨ Горячие клавиши</h2><div class="spacer"></div>
+      <button class="btn icon sm" data-close>✕</button></div>
+    <div class="body">
+      <div class="keys">
+        <div class="key"><kbd>N</kbd> Фокус на новую задачу</div>
+        <div class="key"><kbd>/</kbd> Поиск</div>
+        <div class="key"><kbd>A</kbd> Всё выполнено</div>
+        <div class="key"><kbd>C</kbd> Очистить готовые</div>
+        <div class="key"><kbd>E</kbd> Экспорт JSON</div>
+        <div class="key"><kbd>R</kbd> Копировать отчёт</div>
+        <div class="key"><kbd>S</kbd> Переключить сводку</div>
+        <div class="key"><kbd>?</kbd> Эта справка</div>
+        <div class="key"><kbd>Esc</kbd> Закрыть окно</div>
+        <div class="key"><kbd>Enter</kbd> Добавить задачу</div>
+      </div>
+    </div>
+    <div class="foot"><button class="btn solid" data-close>Понятно</button></div>
+  </div>
+</div>
+
+<div class="toasts" id="toasts"></div>
+<input type="file" id="fileIn" accept="application/json" style="display:none">
+
+<script>
+/* =========================================================
+   СОСТОЯНИЕ
+========================================================= */
+const KEY = 'mono.planner.v1';
+let tasks = [];
+let filter = { status:'all', cat:'all', q:'' };
+let sortMode = 'created';
+let selected = new Set();
+let editingId = null;
+
+const PRIO = { high:'Высокий', mid:'Средний', low:'Низкий' };
+const PRIO_W = { high:0, mid:1, low:2 };
+
+const $  = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+
+function iso(offsetDays = 0){
+  const d = new Date(); d.setDate(d.getDate() + offsetDays);
+  return d.toISOString().slice(0,10);
+}
+function fmtDate(s){
+  if(!s) return 'без срока';
+  const d = new Date(s + 'T00:00:00');
+  return d.toLocaleDateString('ru-RU',{day:'2-digit',month:'short'});
+}
+const isLate = t => !!t.due && t.pct < 100 && t.due < iso(0);
+const isToday = t => t.due === iso(0);
+
+/* =========================================================
+   ДЕМО-ДАННЫЕ
+========================================================= */
+function seed(){
+  return [
+    {id:uid(), title:'Собрать MVP лендинга', cat:'Проект', prio:'high', due:iso(1),  pct:72, note:'Финальный ревиз пикселя', created:Date.now()-900000},
+    {id:uid(), title:'Прочитать главу по архитектуре', cat:'Учёба', prio:'mid', due:iso(3), pct:40, note:'', created:Date.now()-800000},
+    {id:uid(), title:'Тренировка: 5 км', cat:'Здоровье', prio:'mid', due:iso(0), pct:0, note:'Вечером после работы', created:Date.now()-700000},
+    {id:uid(), title:'Оплатить подписки', cat:'Финансы', prio:'low', due:iso(-2), pct:50, note:'', created:Date.now()-600000},
+    {id:uid(), title:'Отчёт для команды', cat:'Работа', prio:'high', due:iso(2), pct:100, note:'Отправлен', created:Date.now()-500000},
+    {id:uid(), title:'Разобрать почту', cat:'Личное', prio:'low', due:'', pct:15, note:'', created:Date.now()-400000},
+    {id:uid(), title:'Рефакторинг модуля авторизации', cat:'Работа', prio:'high', due:iso(5), pct:25, note:'Покрыть тестами', created:Date.now()-300000}
+  ];
+}
+
+let hadStoredData = true;
+function load(){
+  try{
+    const raw = localStorage.getItem(KEY);
+    hadStoredData = !!raw;
+    tasks = raw ? JSON.parse(raw) : seed();
+    if(!Array.isArray(tasks)) tasks = seed();
+  }catch(e){ tasks = seed(); }
+}
+function save(){
+  try{ localStorage.setItem(KEY, JSON.stringify(tasks)); }
+  catch(e){ toast('Не удалось сохранить данные'); }
+}
+
+/* =========================================================
+   ТОСТЫ
+========================================================= */
+function toast(msg){
+  const el = document.createElement('div');
+  el.className = 'toast';
+  el.innerHTML = '<span class="d"></span><span>' + esc(msg) + '</span>';
+  $('#toasts').appendChild(el);
+  setTimeout(()=>{ el.classList.add('out'); setTimeout(()=>el.remove(), 320); }, 2600);
+}
+
+/* =========================================================
+   ВЫБОРКА / ФИЛЬТРЫ
+========================================================= */
+function visible(){
+  let out = tasks.filter(t=>{
+    if(filter.status==='active' && (t.pct>=100)) return false;
+    if(filter.status==='done'   && t.pct<100)   return false;
+    if(filter.status==='late'   && !isLate(t))  return false;
+    if(filter.cat!=='all' && t.cat!==filter.cat) return false;
+    if(filter.q){
+      const hay = (t.title+' '+t.cat+' '+(t.note||'')).toLowerCase();
+      if(!hay.includes(filter.q.toLowerCase())) return false;
+    }
+    return true;
+  });
+  const by = {
+    created:(a,b)=>b.created-a.created,
+    due:(a,b)=>(a.due||'9999').localeCompare(b.due||'9999'),
+    'pct-desc':(a,b)=>b.pct-a.pct,
+    'pct-asc':(a,b)=>a.pct-b.pct,
+    prio:(a,b)=>PRIO_W[a.prio]-PRIO_W[b.prio],
+    title:(a,b)=>a.title.localeCompare(b.title,'ru')
+  };
+  return out.sort(by[sortMode] || by.created);
+}
+const avg = () => tasks.length ? Math.round(tasks.reduce((s,t)=>s+t.pct,0)/tasks.length) : 0;
+
+/* =========================================================
+   РЕНДЕР
+========================================================= */
+function render(){
+  renderStats(); renderChips(); renderList(); save();
+}
+
+function renderStats(){
+  const total = tasks.length;
+  const done  = tasks.filter(t=>t.pct>=100).length;
+  const late  = tasks.filter(isLate).length;
+  const active= total - done;
+  const a = avg();
+
+  $('#sTotal').textContent = total;
+  $('#sDone').textContent  = done;
+  $('#sActive').textContent= active;
+  $('#sLate').textContent  = late;
+  $('#sAvg').innerHTML     = a + '<small>%</small>';
+
+  const pc = n => total ? Math.round(n/total*100) : 0;
+  $('#sTotalBar').style.width = Math.min(100, total?100:0) + '%';
+  $('#sDoneBar').style.width  = pc(done) + '%';
+  $('#sActiveBar').style.width= pc(active) + '%';
+  $('#sLateBar').style.width  = pc(late) + '%';
+  $('#sAvgBar').style.width   = a + '%';
+
+  $('#bTotal').textContent = total;
+  $('#bDone').textContent  = done;
+  $('#bAvg').textContent   = a + '%';
+  $('#bLate').textContent  = late;
+  $('#fCount').textContent = total;
+
+  $('#mHigh').textContent = tasks.filter(t=>t.prio==='high').length;
+  $('#mMid').textContent  = tasks.filter(t=>t.prio==='mid').length;
+  $('#mLow').textContent  = tasks.filter(t=>t.prio==='low').length;
+  $('#mCats').textContent = new Set(tasks.map(t=>t.cat)).size;
+  $('#mToday').textContent= tasks.filter(isToday).length;
+
+  // ring
+  const C = 2*Math.PI*52;
+  $('#ringFg').setAttribute('stroke-dasharray', (C*a/100).toFixed(1) + ' ' + C.toFixed(1));
+  $('#ringNum').textContent = a;
+
+  const t = $('#overallTitle'), p = $('#overallText');
+  if(!total){ t.textContent='Начни с первой задачи'; p.textContent='Добавь задачу и двигай ползунок прогресса — кольцо и статистика обновятся мгновенно.'; }
+  else if(a===100){ t.textContent='Абсолютный максимум'; p.textContent='Все задачи закрыты. Отличный день — можно начинать новый список.'; }
+  else if(a>=70){ t.textContent='Почти готово'; p.textContent='Осталось совсем немного. Фокусируйся на задачах с высоким приоритетом.'; }
+  else if(a>=40){ t.textContent='Рабочий ритм'; p.textContent='Середина пути. Держи дедлайны под контролем и не распыляйся.'; }
+  else { t.textContent='Стартовая фаза'; p.textContent='Составь план, разбей крупные задачи на части и двигай проценты вверх.'; }
+
+  $('#counter').textContent = visible().length + ' / ' + total;
+}
+
+function renderChips(){
+  const done = tasks.filter(t=>t.pct>=100).length;
+  $('#cAll').textContent   = tasks.length;
+  $('#cActive').textContent= tasks.length - done;
+  $('#cDone').textContent  = done;
+  $('#cLate').textContent  = tasks.filter(isLate).length;
+}
+
+function taskHTML(t){
+  const late = isLate(t);
+  const sel  = selected.has(t.id);
+  const done = t.pct>=100;
+  return `
+  <article class="task ${done?'done':''} ${sel?'sel':''} prio-${t.prio}" data-id="${t.id}">
+    <div class="check ${sel?'on':''}" data-act="select" title="Выбрать"></div>
+    <div class="t-main">
+      <div class="t-top">
+        <span class="t-title">${esc(t.title)}</span>
+        <span class="tag">${esc(t.cat)}</span>
+        <span class="tag ${t.prio==='high'?'p-high':''}">${PRIO[t.prio]||'Средний'}</span>
+        ${late?'<span class="tag over">⚠ Просрочено</span>':''}
+        ${isToday(t)&&!done?'<span class="tag">Сегодня</span>':''}
+      </div>
+      <div class="t-meta">
+        <span>Срок: <b>${fmtDate(t.due)}</b></span>
+        <span>Создано: <b>${new Date(t.created).toLocaleDateString('ru-RU',{day:'2-digit',month:'2-digit'})}</b></span>
+        ${t.note?`<span>Заметка: <b>${esc(t.note)}</b></span>`:''}
+      </div>
+      <div class="t-prog">
+        <div class="track"><i style="width:${t.pct}%"></i></div>
+        <span class="pct">${t.pct}%</span>
+        <input type="range" min="0" max="100" value="${t.pct}" style="--p:${t.pct}%" data-act="slide" aria-label="Прогресс">
+      </div>
+    </div>
+    <div class="t-side">
+      <div class="t-actions">
+        <button class="btn sm" data-act="minus" title="−10%">−10</button>
+        <button class="btn sm" data-act="plus"  title="+10%">+10</button>
+        <button class="btn sm" data-act="zero"  title="В ноль">0%</button>
+        <button class="btn sm solid" data-act="full" title="Выполнено">100%</button>
+        <button class="btn sm" data-act="edit" title="Редактировать">✎</button>
+        <button class="btn sm" data-act="dup" title="Дублировать">⧉</button>
+        <button class="btn sm danger" data-act="del" title="Удалить">✕</button>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderList(){
+  const list = $('#list');
+  const v = visible();
+  if(!v.length){
+    list.innerHTML = `
+      <div class="empty">
+        <div class="big grad-text">◇</div>
+        <h3 class="outline" style="-webkit-text-stroke-width:1px">ПУСТО</h3>
+        <p>Здесь пока нет задач. Измени фильтры или добавь новую задачу сверху.</p>
+        <div style="margin-top:20px"><button class="btn solid" id="emptyAdd">＋ Добавить задачу</button></div>
+      </div>`;
+    const b = $('#emptyAdd');
+    if(b) b.onclick = focusAdd;
+    return;
+  }
+  list.innerHTML = v.map(taskHTML).join('');
+}
+
+/* =========================================================
+   ДЕЙСТВИЯ НАД ЗАДАЧАМИ
+========================================================= */
+function get(id){ return tasks.find(t=>t.id===id); }
+
+function setPct(id, val, silent){
+  const t = get(id); if(!t) return;
+  t.pct = Math.max(0, Math.min(100, Math.round(val)));
+  render();
+  if(!silent){
+    if(t.pct===100) toast('«'+t.title+'» — выполнено ✓');
+    else toast('Прогресс «'+t.title+'»: '+t.pct+'%');
+  }
+}
+function delTask(id){
+  const t = get(id); if(!t) return;
+  tasks = tasks.filter(x=>x.id!==id);
+  selected.delete(id);
+  render(); toast('Задача удалена');
+}
+function dupTask(id){
+  const t = get(id); if(!t) return;
+  tasks.unshift({...t, id:uid(), title:t.title+' (копия)', created:Date.now(), pct:0});
+  render(); toast('Копия создана');
+}
+
+/* =========================================================
+   СОБЫТИЯ: СПИСОК
+========================================================= */
+$('#list').addEventListener('click', e=>{
+  const btn = e.target.closest('[data-act]');
+  if(!btn) return;
+  const card = e.target.closest('.task');
+  if(!card) return;
+  const id = card.dataset.id;
+  const act = btn.dataset.act;
+
+  if(act==='select'){
+    selected.has(id) ? selected.delete(id) : selected.add(id);
+    render(); return;
+  }
+  if(act==='minus') return setPct(id, get(id).pct-10);
+  if(act==='plus')  return setPct(id, get(id).pct+10);
+  if(act==='zero')  return setPct(id, 0);
+  if(act==='full')  return setPct(id, 100);
+  if(act==='del')   return delTask(id);
+  if(act==='dup')   return dupTask(id);
+  if(act==='edit')  return openEdit(id);
+});
+
+$('#list').addEventListener('input', e=>{
+  if(e.target.dataset.act !== 'slide') return;
+  const card = e.target.closest('.task');
+  const id = card.dataset.id;
+  const val = +e.target.value;
+  const t = get(id); if(!t) return;
+  t.pct = val;
+  // точечное обновление без полного ререндера (иначе ползунок дёргается)
+  e.target.style.setProperty('--p', val+'%');
+  card.querySelector('.track i').style.width = val+'%';
+  card.querySelector('.pct').textContent = val+'%';
+  card.classList.toggle('done', val>=100);
+  renderStats(); renderChips(); save();
+});
+$('#list').addEventListener('change', e=>{
+  if(e.target.dataset.act === 'slide') toast('Прогресс обновлён: '+e.target.value+'%');
+});
+
+/* =========================================================
+   ФОРМА ДОБАВЛЕНИЯ
+========================================================= */
+function focusAdd(){
+  $('#addPanel').scrollIntoView({behavior:'smooth', block:'center'});
+  setTimeout(()=>$('#fTitle').focus(), 350);
+}
+$('#addForm').addEventListener('submit', e=>{
+  e.preventDefault();
+  const title = $('#fTitle').value.trim();
+  if(!title){ toast('Введи название задачи'); $('#fTitle').focus(); return; }
+  tasks.unshift({
+    id:uid(), title,
+    cat:$('#fCat').value,
+    prio:$('#fPrio').value,
+    due:$('#fDue').value || '',
+    pct:+$('#fPct').value,
+    note:'', created:Date.now()
+  });
+  $('#fTitle').value=''; $('#fPct').value=0; $('#fPct').style.setProperty('--p','0%');
+  $('#fPctVal').textContent='0';
+  render();
+  toast('Задача добавлена: «'+title+'»');
+  $('#fTitle').focus();
+});
+$('#fPct').addEventListener('input', e=>{
+  e.target.style.setProperty('--p', e.target.value+'%');
+  $('#fPctVal').textContent = e.target.value;
+});
+
+/* =========================================================
+   МОДАЛКИ
+========================================================= */
+function openModal(id){ $('#'+id).classList.add('on'); }
+function closeModals(){ $$('.modal').forEach(m=>m.classList.remove('on')); editingId=null; }
+$$('[data-close]').forEach(b=>b.onclick=closeModals);
+$$('.modal').forEach(m=>m.addEventListener('click', e=>{ if(e.target===m) closeModals(); }));
+
+function openEdit(id){
+  const t = get(id); if(!t) return;
+  editingId = id;
+  $('#eTitle').value = t.title;
+  $('#eCat').value   = t.cat;
+  $('#ePrio').value  = t.prio;
+  $('#eDue').value   = t.due || '';
+  $('#ePct').value   = t.pct;
+  $('#ePct').style.setProperty('--p', t.pct+'%');
+  $('#ePctVal').textContent = t.pct+'%';
+  $('#eNote').value  = t.note || '';
+  openModal('editModal');
+  setTimeout(()=>$('#eTitle').focus(), 120);
+}
+$('#ePct').addEventListener('input', e=>{
+  e.target.style.setProperty('--p', e.target.value+'%');
+  $('#ePctVal').textContent = e.target.value+'%';
+});
+$('#eSave').onclick = ()=>{
+  const t = get(editingId); if(!t) return closeModals();
+  const title = $('#eTitle').value.trim();
+  if(!title){ toast('Название не может быть пустым'); return; }
+  t.title = title; t.cat = $('#eCat').value; t.prio = $('#ePrio').value;
+  t.due = $('#eDue').value; t.pct = +$('#ePct').value; t.note = $('#eNote').value.trim();
+  closeModals(); render(); toast('Задача обновлена ✓');
+};
+$('#btnKeys').onclick = ()=>openModal('keysModal');
+
+/* =========================================================
+   ТУЛБАР / ФИЛЬТРЫ
+========================================================= */
+$$('.chip[data-status]').forEach(c=>c.onclick=()=>{
+  $$('.chip[data-status]').forEach(x=>x.classList.remove('on'));
+  c.classList.add('on'); filter.status = c.dataset.status; render();
+});
+$$('.chip[data-cat]').forEach(c=>c.onclick=()=>{
+  $$('.chip[data-cat]').forEach(x=>x.classList.remove('on'));
+  c.classList.add('on'); filter.cat = c.dataset.cat; render();
+});
+$('#q').addEventListener('input', e=>{ filter.q = e.target.value.trim(); render(); });
+$('#sortSel').addEventListener('change', e=>{ sortMode = e.target.value; render(); });
+
+$('#btnSelectAll').onclick = ()=>{
+  const v = visible();
+  const allSel = v.every(t=>selected.has(t.id));
+  allSel ? selected.clear() : v.forEach(t=>selected.add(t.id));
+  render();
+  toast(allSel ? 'Выбор снят' : 'Выбрано: '+v.length);
+};
+$('#btnDelSel').onclick = ()=>{
+  if(!selected.size){ toast('Ничего не выбрано'); return; }
+  const n = selected.size;
+  tasks = tasks.filter(t=>!selected.has(t.id));
+  selected.clear(); render(); toast('Удалено задач: '+n);
+};
+$('#btnClearDone').onclick = ()=>{
+  const n = tasks.filter(t=>t.pct>=100).length;
+  if(!n){ toast('Готовых задач нет'); return; }
+  tasks = tasks.filter(t=>t.pct<100); render(); toast('Очищено задач: '+n);
+};
+$('#btnExpandAll').onclick = ()=>{
+  visible().forEach(t=>t.pct=100); render(); toast('Все видимые задачи на 100%');
+};
+$('#btnCollapseAll').onclick = ()=>{
+  visible().forEach(t=>t.pct=0); render(); toast('Все видимые задачи на 0%');
+};
+$('#btnAllDone').onclick = ()=>{
+  if(!tasks.length){ toast('Список пуст'); return; }
+  tasks.forEach(t=>t.pct=100); render(); toast('Все задачи выполнены ✓');
+};
+$('#btnShuffle').onclick = ()=>{
+  for(let i=tasks.length-1;i>0;i--){
+    const j = Math.floor(Math.random()*(i+1));
+    [tasks[i],tasks[j]] = [tasks[j],tasks[i]];
+  }
+  render(); toast('Порядок перемешан');
+};
+const SORT_ROT = ['created','due','pct-desc','pct-asc','prio','title'];
+$('#btnSortDate').onclick = ()=>{
+  const i = SORT_ROT.indexOf(sortMode);
+  sortMode = SORT_ROT[(i+1) % SORT_ROT.length];
+  $('#sortSel').value = sortMode;
+  render(); toast('Сортировка: '+$('#sortSel').selectedOptions[0].textContent.replace('Сортировка: ',''));
+};
+
+/* =========================================================
+   ЭКСПОРТ / ИМПОРТ / ОТЧЁТ / СБРОС
+========================================================= */
+function backupData(){
+  return { app:'mono.planner', version:1, date:new Date().toISOString(), tasks };
+}
+function downloadBackup(){
+  const blob = new Blob([JSON.stringify(backupData(),null,2)],{type:'application/json'});
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'mono-backup-' + iso(0) + '.json';
+  a.click(); URL.revokeObjectURL(a.href);
+  const b = getBAK(); b.last = iso(0); setBAK(b);
+}
+$('#btnBackup').onclick = ()=>{ downloadBackup(); toast('Бэкап сохранён в «Загрузки»'); };
+$('#btnImport').onclick = ()=>$('#fileIn').click();
+$('#fileIn').addEventListener('change', e=>{
+  const f = e.target.files[0]; if(!f) return;
+  const r = new FileReader();
+  r.onload = ()=>{
+    try{
+      const data = JSON.parse(r.result);
+      const arr = Array.isArray(data) ? data
+                : (data && Array.isArray(data.tasks) ? data.tasks : null);
+      if(!arr) throw 0;
+      tasks = arr.filter(x=>x && typeof x.title==='string').map(x=>({
+        id:x.id||uid(), title:x.title, cat:x.cat||'Личное',
+        prio:PRIO[x.prio]?x.prio:'mid', due:x.due||'',
+        pct:Math.max(0,Math.min(100,+x.pct||0)), note:x.note||'',
+        created:x.created||Date.now()
+      }));
+      selected.clear(); $('#notice').style.display='none';
+      render(); toast('Восстановлено задач: '+tasks.length);
+    }catch(err){ toast('Файл не распознан'); }
+  };
+  r.readAsText(f); e.target.value='';
+});
+$('#btnReport').onclick = async ()=>{
+  const done = tasks.filter(t=>t.pct>=100).length;
+  const lines = [
+    'МОНО / PLANNER — отчёт за '+iso(0),
+    'Всего: '+tasks.length+' | Готово: '+done+' | Просрочено: '+tasks.filter(isLate).length,
+    'Общий прогресс: '+avg()+'%',
+    '',
+    ...tasks.map(t=>`[${String(t.pct).padStart(3)}%] ${t.title} — ${t.cat} / ${PRIO[t.prio]} / ${fmtDate(t.due)}`)
+  ];
+  try{ await navigator.clipboard.writeText(lines.join('\n')); toast('Отчёт скопирован в буфер'); }
+  catch(e){ toast('Буфер обмена недоступен'); }
+};
+$('#btnReset').onclick = ()=>{
+  if(!confirm('Сбросить все задачи к демо-данным?')) return;
+  tasks = seed(); selected.clear(); render(); toast('Данные сброшены');
+};
+
+/* =========================================================
+   ВЕРХНИЕ КНОПКИ
+========================================================= */
+$('#btnAddHero').onclick = focusAdd;
+$('#btnFocusAdd').onclick = focusAdd;
+$('#btnStats').onclick = ()=>{
+  $('#overallPanel').scrollIntoView({behavior:'smooth', block:'start'});
+  $('#statsGrid').scrollIntoView({behavior:'smooth', block:'start'});
+};
+
+/* =========================================================
+   ДОСТУП: ПАРОЛЬ
+========================================================= */
+const AUTH = 'mono.auth.v1';
+const BAK  = 'mono.backup.v1';
+let auth = null;
+try{ auth = JSON.parse(localStorage.getItem(AUTH) || 'null'); }catch(e){ auth = null; }
+
+async function hashPass(p){
+  const bytes = new TextEncoder().encode('mono::' + p + '::planner');
+  try{
+    if(window.crypto && crypto.subtle){
+      const buf = await crypto.subtle.digest('SHA-256', bytes);
+      return [...new Uint8Array(buf)].map(x=>x.toString(16).padStart(2,'0')).join('');
+    }
+  }catch(e){}
+  let h = 5381;
+  for(const x of bytes) h = (((h << 5) + h) ^ x) >>> 0;
+  return 'fb' + h.toString(16);
+}
+function saveAuth(){ try{ localStorage.setItem(AUTH, JSON.stringify(auth)); }catch(e){} }
+
+function showLock(){
+  const isNew = !auth || !auth.hash;
+  $('#lock').classList.remove('off');
+  document.body.style.overflow = 'hidden';
+  $('#lockPass').value = ''; $('#lockPass2').value = ''; $('#lockHint').textContent = '';
+  $('#lockPass2').style.display = isNew ? 'block' : 'none';
+  $('#lockTitle').textContent = isNew ? 'ПАРОЛЬ' : 'ВХОД';
+  $('#lockSub').textContent = isNew
+    ? 'Придумай пароль — он защитит твои задачи от посторонних.'
+    : 'Сайт защищён паролем. Введи его, чтобы продолжить.';
+  $('#lockBtn').textContent = isNew ? 'Задать пароль' : 'Войти';
+  setTimeout(()=>$('#lockPass').focus(), 150);
+}
+function hideLock(){
+  $('#lock').classList.add('off');
+  document.body.style.overflow = '';
+  startBackup();
+}
+function shakeLock(msg){
+  $('#lock').classList.remove('shake');
+  void $('#lock').offsetWidth;
+  $('#lock').classList.add('shake');
+  $('#lockHint').textContent = msg;
+}
+
+$('#lockForm').addEventListener('submit', async e=>{
+  e.preventDefault();
+  const pass = $('#lockPass').value;
+  const isNew = !auth || !auth.hash;
+
+  if(isNew){
+    if(pass.length < 4){ shakeLock('Минимум 4 символа'); return; }
+    if(pass !== $('#lockPass2').value){ shakeLock('Пароли не совпадают'); return; }
+    auth = { hash: await hashPass(pass), trusted: $('#lockRemember').checked, created: Date.now() };
+    saveAuth();
+    hideLock(); toast('Пароль задан — сайт защищён');
+    return;
+  }
+
+  if(await hashPass(pass) !== auth.hash){ shakeLock('Неверный пароль'); return; }
+  if($('#lockRemember').checked){ auth.trusted = true; saveAuth(); }
+  hideLock(); toast('Доступ разрешён');
+});
+
+$('#lockForgot').onclick = ()=>{
+  if(!confirm('Сбросить пароль? Все задачи на этом устройстве будут удалены безвозвратно.')) return;
+  try{
+    localStorage.removeItem(AUTH);
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(BAK);
+  }catch(e){}
+  location.reload();
+};
+
+$('#btnLock').onclick = ()=>{
+  if(!auth || !auth.hash){ showLock(); return; }
+  auth.trusted = false; saveAuth();
+  showLock(); toast('Заблокировано');
+};
+
+/* =========================================================
+   РЕЗЕРВНАЯ КОПИЯ В ФАЙЛ
+========================================================= */
+function getBAK(){
+  try{ return JSON.parse(localStorage.getItem(BAK)) || { auto:true, last:'' }; }
+  catch(e){ return { auto:true, last:'' }; }
+}
+function setBAK(v){ try{ localStorage.setItem(BAK, JSON.stringify(v)); }catch(e){} }
+
+let backupStarted = false;
+function startBackup(){
+  if(backupStarted) return;
+  backupStarted = true;
+  initBackup();
+}
+
+function paintAutoBtn(){
+  const on = getBAK().auto !== false;
+  $('#btnAuto').textContent = '⏱ Автобэкап: ' + (on ? 'ВКЛ' : 'ВЫКЛ');
+  $('#btnAuto').classList.toggle('solid', on);
+}
+$('#btnAuto').onclick = ()=>{
+  const b = getBAK();
+  b.auto = (b.auto === false);
+  setBAK(b); paintAutoBtn();
+  toast(b.auto ? 'Автобэкап включён — раз в день' : 'Автобэкап выключен');
+};
+
+function initBackup(){
+  paintAutoBtn();
+  const b = getBAK();
+  if(b.auto !== false && b.last !== iso(0) && tasks.length){
+    setTimeout(()=>{
+      downloadBackup();
+      toast('Автобэкап: файл mono-backup-' + iso(0) + '.json');
+    }, 2200);
+  }
+  if(!hadStoredData) $('#notice').style.display = 'flex';
+}
+$('#noticeImport').onclick = ()=>$('#fileIn').click();
+$('#noticeHide').onclick = ()=>{ $('#notice').style.display = 'none'; };
+
+function initLock(){
+  if(auth && auth.hash && auth.trusted){ hideLock(); return; }
+  showLock();
+}
+
+/* =========================================================
+   КЛАВИАТУРА
+========================================================= */
+document.addEventListener('keydown', e=>{
+  const lockOpen = !$('#lock').classList.contains('off');
+  const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+  if(e.key==='Escape'){ closeModals(); return; }
+  if(lockOpen || typing) return;
+  const k = e.key.toLowerCase();
+  if(k==='n'){ e.preventDefault(); focusAdd(); }
+  else if(k==='/'){ e.preventDefault(); $('#q').focus(); }
+  else if(k==='a'){ $('#btnAllDone').click(); }
+  else if(k==='c'){ $('#btnClearDone').click(); }
+  else if(k==='e'){ $('#btnBackup').click(); }
+  else if(k==='r'){ $('#btnReport').click(); }
+  else if(k==='s'){ $('#btnStats').click(); }
+  else if(e.key==='?'){ openModal('keysModal'); }
+});
+
+/* =========================================================
+   ДАТА В ШАПКЕ
+========================================================= */
+$('#today').textContent = new Date().toLocaleDateString('ru-RU',
+  {day:'2-digit', month:'long', year:'numeric'});
+
+/* =========================================================
+   КАНВАС: ТОЧКИ + СНЕЖИНКИ
+========================================================= */
+(function(){
+  const cv = document.getElementById('fx');
+  const ctx = cv.getContext('2d');
+  let W, H, dpr, flakes = [], dots = [], t = 0;
+
+  function resize(){
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = cv.width = innerWidth * dpr;
+    H = cv.height = innerHeight * dpr;
+    cv.style.width = innerWidth + 'px';
+    cv.style.height = innerHeight + 'px';
+    build();
+  }
+  function build(){
+    const area = (W*H) / (dpr*dpr);
+    const dotN = Math.min(160, Math.round(area / 12000));
+    const flN  = Math.min(46,  Math.round(area / 42000));
+    dots = Array.from({length:dotN}, ()=>({
+      x:Math.random()*W, y:Math.random()*H,
+      r:(Math.random()*1.6+.4)*dpr,
+      a:Math.random()*.5+.12,
+      vx:(Math.random()-.5)*.14*dpr,
+      vy:(Math.random()-.5)*.14*dpr,
+      ph:Math.random()*Math.PI*2
+    }));
+    flakes = Array.from({length:flN}, ()=>({
+      x:Math.random()*W, y:Math.random()*H,
+      s:(Math.random()*7+4)*dpr,
+      a:Math.random()*.35+.12,
+      vy:(Math.random()*.28+.10)*dpr,
+      vx:(Math.random()-.5)*.22*dpr,
+      rot:Math.random()*Math.PI,
+      vr:(Math.random()-.5)*.006,
+      ph:Math.random()*Math.PI*2
+    }));
+  }
+  function star(f){
+    ctx.save();
+    ctx.translate(f.x, f.y);
+    ctx.rotate(f.rot);
+    ctx.strokeStyle = 'rgba(255,255,255,'+f.a+')';
+    ctx.lineWidth = 1*dpr;
+    ctx.lineCap = 'round';
+    for(let i=0;i<3;i++){
+      ctx.rotate(Math.PI/3);
+      ctx.beginPath();
+      ctx.moveTo(-f.s, 0); ctx.lineTo(f.s, 0);
+      ctx.stroke();
+    }
+    // маленькие ветки
+    ctx.lineWidth = .8*dpr;
+    for(let i=0;i<6;i++){
+      ctx.rotate(Math.PI/3);
+      ctx.beginPath();
+      ctx.moveTo(f.s*.45, 0);
+      ctx.lineTo(f.s*.72, -f.s*.26);
+      ctx.moveTo(f.s*.45, 0);
+      ctx.lineTo(f.s*.72,  f.s*.26);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+  function frame(){
+    t += .016;
+    ctx.clearRect(0,0,W,H);
+
+    // точки
+    for(const d of dots){
+      d.x += d.vx; d.y += d.vy;
+      if(d.x<0) d.x=W; if(d.x>W) d.x=0;
+      if(d.y<0) d.y=H; if(d.y>H) d.y=0;
+      const tw = .6 + .4*Math.sin(t*1.6 + d.ph);
+      ctx.beginPath();
+      ctx.arc(d.x, d.y, d.r, 0, Math.PI*2);
+      ctx.fillStyle = 'rgba(255,255,255,'+(d.a*tw).toFixed(3)+')';
+      ctx.fill();
+    }
+    // снежинки
+    for(const f of flakes){
+      f.y += f.vy; f.x += f.vx + Math.sin(t*.6 + f.ph)*.22*dpr;
+      f.rot += f.vr;
+      if(f.y > H + 30){ f.y = -30; f.x = Math.random()*W; }
+      if(f.x > W + 30) f.x = -30;
+      if(f.x < -30)    f.x = W + 30;
+      star(f);
+    }
+    // тонкие связывающие линии между ближайшими точками
+    ctx.lineWidth = .6*dpr;
+    for(let i=0;i<dots.length;i++){
+      const a = dots[i];
+      for(let j=i+1;j<dots.length;j++){
+        const b = dots[j];
+        const dx = a.x-b.x, dy = a.y-b.y;
+        const d2 = dx*dx+dy*dy;
+        const R = 110*dpr;
+        if(d2 < R*R){
+          const al = (1 - Math.sqrt(d2)/R) * .10;
+          ctx.strokeStyle = 'rgba(255,255,255,'+al.toFixed(3)+')';
+          ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+        }
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+  addEventListener('resize', resize);
+  resize(); frame();
+})();
+
+/* =========================================================
+   СТАРТ
+========================================================= */
+load();
+render();
+initLock();
+</script>
+</body>
+</html>
