@@ -423,6 +423,7 @@ footer b{color:var(--dim)}
     </div>
     <button class="btn sm" id="btnStats">▤ Сводка</button>
     <button class="btn sm" id="btnKeys">⌨ Клавиши</button>
+    <button class="btn sm" id="btnCloud"><span class="dot" style="background:#666;box-shadow:none"></span> Облако</button>
     <button class="btn sm" id="btnLock" title="Заблокировать">🔒 Блок</button>
     <button class="btn sm solid" id="btnFocusAdd">＋ Новая</button>
   </header>
@@ -673,6 +674,66 @@ footer b{color:var(--dim)}
   </div>
 </div>
 
+<!-- ================= MODAL: CLOUD ================= -->
+<div class="modal" id="cloudModal">
+  <div class="box">
+    <div class="panel-h"><h2>☁ Синхронизация в облаке</h2><div class="spacer"></div>
+      <button class="btn icon sm" data-close>✕</button></div>
+    <div class="body">
+      <div class="notice" style="margin:0;display:flex">
+        <span id="cloudStatus">Облако не подключено</span>
+      </div>
+      <div class="field">
+        <label>Supabase URL</label>
+        <input class="input" id="cUrl" placeholder="https://xxxxx.supabase.co" autocomplete="off">
+      </div>
+      <div class="field">
+        <label>Anon key (public)</label>
+        <input class="input" id="cKey" placeholder="eyJhbGciOi..." autocomplete="off">
+      </div>
+      <div class="field">
+        <label>Код синхронизации — шифрует данные перед отправкой</label>
+        <input class="input" type="password" id="cCode" placeholder="Минимум 6 символов" autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label>Номер комнаты (ID устройства-хранилища)</label>
+        <input class="input" id="cRoom" placeholder="напр. mono-7f3a" autocomplete="off">
+      </div>
+      <p style="font-size:12.5px;color:var(--dimmer);line-height:1.6">
+        Данные шифруются алгоритмом AES-256 этим кодом <b style="color:#fff">до</b> отправки —
+        в облаке лежит только шифртекст. А читать таблицу может <b style="color:#fff">только
+        залогиненный аккаунт Supabase</b>: анонимный ключ в коде сайта даёт ноль доступа.
+      </p>
+
+      <div style="border-top:1px solid var(--line);padding-top:18px">
+        <div class="eyebrow" style="margin-bottom:14px">Вход в Supabase</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px">
+          <div class="field">
+            <label>Email</label>
+            <input class="input" type="email" id="cEmail" placeholder="you@mail.com" autocomplete="username">
+          </div>
+          <div class="field">
+            <label>Пароль</label>
+            <input class="input" type="password" id="cPass" placeholder="Минимум 6 символов" autocomplete="current-password">
+          </div>
+        </div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px">
+          <button class="btn sm solid" id="cLogin">🔑 Войти</button>
+          <button class="btn sm" id="cSignup">✨ Создать аккаунт</button>
+          <button class="btn sm" id="cLogout">Выход</button>
+        </div>
+      </div>
+    </div>
+    <div class="foot" style="flex-wrap:wrap;gap:10px">
+      <button class="btn danger" id="cOff">Отключить</button>
+      <div style="flex:1"></div>
+      <button class="btn" data-close>Закрыть</button>
+      <button class="btn" id="cSync">↻ Синхронизировать</button>
+      <button class="btn solid" id="cConnect">☁ Подключить</button>
+    </div>
+  </div>
+</div>
+
 <div class="toasts" id="toasts"></div>
 <input type="file" id="fileIn" accept="application/json" style="display:none">
 
@@ -686,6 +747,18 @@ let filter = { status:'all', cat:'all', q:'' };
 let sortMode = 'created';
 let selected = new Set();
 let editingId = null;
+let trash = [];
+const TRASH = 'mono.trash.v1';
+
+const touch = t => { t.updatedAt = Date.now(); return t; };
+const touchAll = list => { list.forEach(touch); };
+function saveTrash(){ try{ localStorage.setItem(TRASH, JSON.stringify(trash)); }catch(e){} }
+function bury(id){
+  trash.push({ id, at: Date.now() });
+  trash = trash.filter(x => Date.now() - x.at < 90*86400000);
+  saveTrash();
+}
+try{ trash = JSON.parse(localStorage.getItem(TRASH) || '[]') || []; }catch(e){ trash = []; }
 
 const PRIO = { high:'Высокий', mid:'Средний', low:'Низкий' };
 const PRIO_W = { high:0, mid:1, low:2 };
@@ -719,7 +792,7 @@ function seed(){
     {id:uid(), title:'Отчёт для команды', cat:'Работа', prio:'high', due:iso(2), pct:100, note:'Отправлен', created:Date.now()-500000},
     {id:uid(), title:'Разобрать почту', cat:'Личное', prio:'low', due:'', pct:15, note:'', created:Date.now()-400000},
     {id:uid(), title:'Рефакторинг модуля авторизации', cat:'Работа', prio:'high', due:iso(5), pct:25, note:'Покрыть тестами', created:Date.now()-300000}
-  ];
+  ].map(t => ({...t, updatedAt: Date.now()}));
 }
 
 let hadStoredData = true;
@@ -734,6 +807,8 @@ function load(){
 function save(){
   try{ localStorage.setItem(KEY, JSON.stringify(tasks)); }
   catch(e){ toast('Не удалось сохранить данные'); }
+  saveTrash();
+  scheduleSync();
 }
 
 /* =========================================================
@@ -902,6 +977,7 @@ function get(id){ return tasks.find(t=>t.id===id); }
 function setPct(id, val, silent){
   const t = get(id); if(!t) return;
   t.pct = Math.max(0, Math.min(100, Math.round(val)));
+  touch(t);
   render();
   if(!silent){
     if(t.pct===100) toast('«'+t.title+'» — выполнено ✓');
@@ -912,11 +988,12 @@ function delTask(id){
   const t = get(id); if(!t) return;
   tasks = tasks.filter(x=>x.id!==id);
   selected.delete(id);
+  bury(id);
   render(); toast('Задача удалена');
 }
 function dupTask(id){
   const t = get(id); if(!t) return;
-  tasks.unshift({...t, id:uid(), title:t.title+' (копия)', created:Date.now(), pct:0});
+  tasks.unshift({...t, id:uid(), title:t.title+' (копия)', created:Date.now(), updatedAt:Date.now(), pct:0});
   render(); toast('Копия создана');
 }
 
@@ -951,6 +1028,7 @@ $('#list').addEventListener('input', e=>{
   const val = +e.target.value;
   const t = get(id); if(!t) return;
   t.pct = val;
+  touch(t);
   // точечное обновление без полного ререндера (иначе ползунок дёргается)
   e.target.style.setProperty('--p', val+'%');
   card.querySelector('.track i').style.width = val+'%';
@@ -979,7 +1057,7 @@ $('#addForm').addEventListener('submit', e=>{
     prio:$('#fPrio').value,
     due:$('#fDue').value || '',
     pct:+$('#fPct').value,
-    note:'', created:Date.now()
+    note:'', created:Date.now(), updatedAt:Date.now()
   });
   $('#fTitle').value=''; $('#fPct').value=0; $('#fPct').style.setProperty('--p','0%');
   $('#fPctVal').textContent='0';
@@ -1024,6 +1102,7 @@ $('#eSave').onclick = ()=>{
   if(!title){ toast('Название не может быть пустым'); return; }
   t.title = title; t.cat = $('#eCat').value; t.prio = $('#ePrio').value;
   t.due = $('#eDue').value; t.pct = +$('#ePct').value; t.note = $('#eNote').value.trim();
+  touch(t);
   closeModals(); render(); toast('Задача обновлена ✓');
 };
 $('#btnKeys').onclick = ()=>openModal('keysModal');
@@ -1052,23 +1131,29 @@ $('#btnSelectAll').onclick = ()=>{
 $('#btnDelSel').onclick = ()=>{
   if(!selected.size){ toast('Ничего не выбрано'); return; }
   const n = selected.size;
+  tasks.filter(t=>selected.has(t.id)).forEach(t=>bury(t.id));
   tasks = tasks.filter(t=>!selected.has(t.id));
   selected.clear(); render(); toast('Удалено задач: '+n);
 };
 $('#btnClearDone').onclick = ()=>{
-  const n = tasks.filter(t=>t.pct>=100).length;
-  if(!n){ toast('Готовых задач нет'); return; }
-  tasks = tasks.filter(t=>t.pct<100); render(); toast('Очищено задач: '+n);
+  const gone = tasks.filter(t=>t.pct>=100);
+  if(!gone.length){ toast('Готовых задач нет'); return; }
+  gone.forEach(t=>bury(t.id));
+  tasks = tasks.filter(t=>t.pct<100);
+  render(); toast('Очищено задач: '+gone.length);
 };
 $('#btnExpandAll').onclick = ()=>{
-  visible().forEach(t=>t.pct=100); render(); toast('Все видимые задачи на 100%');
+  const v = visible(); v.forEach(t=>t.pct=100); touchAll(v);
+  render(); toast('Все видимые задачи на 100%');
 };
 $('#btnCollapseAll').onclick = ()=>{
-  visible().forEach(t=>t.pct=0); render(); toast('Все видимые задачи на 0%');
+  const v = visible(); v.forEach(t=>t.pct=0); touchAll(v);
+  render(); toast('Все видимые задачи на 0%');
 };
 $('#btnAllDone').onclick = ()=>{
   if(!tasks.length){ toast('Список пуст'); return; }
-  tasks.forEach(t=>t.pct=100); render(); toast('Все задачи выполнены ✓');
+  tasks.forEach(t=>t.pct=100); touchAll(tasks);
+  render(); toast('Все задачи выполнены ✓');
 };
 $('#btnShuffle').onclick = ()=>{
   for(let i=tasks.length-1;i>0;i--){
@@ -1114,7 +1199,7 @@ $('#fileIn').addEventListener('change', e=>{
         id:x.id||uid(), title:x.title, cat:x.cat||'Личное',
         prio:PRIO[x.prio]?x.prio:'mid', due:x.due||'',
         pct:Math.max(0,Math.min(100,+x.pct||0)), note:x.note||'',
-        created:x.created||Date.now()
+        created:x.created||Date.now(), updatedAt:x.updatedAt||x.created||Date.now()
       }));
       selected.clear(); $('#notice').style.display='none';
       render(); toast('Восстановлено задач: '+tasks.length);
@@ -1136,6 +1221,7 @@ $('#btnReport').onclick = async ()=>{
 };
 $('#btnReset').onclick = ()=>{
   if(!confirm('Сбросить все задачи к демо-данным?')) return;
+  tasks.forEach(t=>bury(t.id));
   tasks = seed(); selected.clear(); render(); toast('Данные сброшены');
 };
 
@@ -1147,6 +1233,326 @@ $('#btnFocusAdd').onclick = focusAdd;
 $('#btnStats').onclick = ()=>{
   $('#overallPanel').scrollIntoView({behavior:'smooth', block:'start'});
   $('#statsGrid').scrollIntoView({behavior:'smooth', block:'start'});
+};
+
+/* =========================================================
+   ОБЛАКО: SUPABASE + ШИФРОВАНИЕ AES-256
+========================================================= */
+const CLOUD = 'mono.cloud.v1';
+/* ===== ВСТАВЬ СЮДА СВОИ ДАННЫЕ SUPABASE (см. НАСТРОЙКА-ОБЛАКА.md) ===== */
+const CLOUD_URL = "https://suzlglczxwalqbcxnfav.supabase.co/rest/v1/";   // напр. "https://abcdefgh.supabase.co"
+const CLOUD_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InN1emxnbGN6eHdhbHFiY3huZmF2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2NTU1ODIsImV4cCI6MjExMjIzMTU4Mn0.32QcrSnCIF53QF5v5gk1Kvir7JihUXSkxu0AwtSmeCc";   // anon public key, начинается с "eyJ..."
+const CLOUD_ROOM = "mono-planner";  // напр. "mono-2026" — одинаковый на всех устройствах
+/* ==================================================================== */
+let cloud = null, cloudKey = null, syncTimer = null, syncBusy = false;
+const CLOUD_SESSION = 'mono.cloud.session.v1';
+let cloudSession = null;
+try{ cloud = JSON.parse(localStorage.getItem(CLOUD) || 'null'); }catch(e){ cloud = null; }
+try{ cloudSession = JSON.parse(localStorage.getItem(CLOUD_SESSION) || 'null'); }catch(e){ cloudSession = null; }
+
+function saveCloud(){ try{ localStorage.setItem(CLOUD, JSON.stringify(cloud)); }catch(e){} }
+function saveSession(){ try{ localStorage.setItem(CLOUD_SESSION, JSON.stringify(cloudSession)); }catch(e){} }
+const subtleOK = ()=> !!(window.crypto && crypto.subtle);
+/* URL проекта: принимаем и «https://xxx.supabase.co», и «.../rest/v1/» */
+const base = ()=>{
+  if(!cloud || !cloud.url) return '';
+  return cloud.url.trim().replace(/\/+$/,'').replace(/\/rest\/v1$/,'').replace(/\/auth\/v1$/,'');
+};
+
+function b64From(buf){
+  const b = new Uint8Array(buf);
+  let s = '';
+  for(let i=0;i<b.length;i+=0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i+0x8000));
+  return btoa(s);
+}
+function bytesFrom(s){
+  const bin = atob(s), b = new Uint8Array(bin.length);
+  for(let i=0;i<bin.length;i++) b[i] = bin.charCodeAt(i);
+  return b;
+}
+
+/* Код синхронизации → ключ AES-256. Соль выводится из кода,
+   поэтому на любом устройстве с тем же кодом ключ получается одинаковый. */
+async function deriveKey(code){
+  if(!subtleOK()) throw new Error('Нужен HTTPS — шифрование недоступно');
+  const enc = new TextEncoder();
+  const saltBuf = await crypto.subtle.digest('SHA-256', enc.encode('mono-salt::' + code));
+  const base = await crypto.subtle.importKey('raw', enc.encode('mono-cloud::' + code),
+    {name:'PBKDF2'}, false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey(
+    {name:'PBKDF2', salt:saltBuf, iterations:120000, hash:'SHA-256'},
+    base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']);
+  return { key };
+}
+async function encryptPayload(obj, key){
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  const ct = await crypto.subtle.encrypt({name:'AES-GCM', iv}, key, data);
+  return b64From(iv) + '.' + b64From(ct);
+}
+async function decryptPayload(str, key){
+  const p = String(str).split('.');
+  if(p.length !== 2) throw new Error('битый формат данных');
+  const buf = await crypto.subtle.decrypt({name:'AES-GCM', iv:bytesFrom(p[0])}, key, bytesFrom(p[1]));
+  return JSON.parse(new TextDecoder().decode(buf));
+}
+
+/* ---------- ВХОД В SUPABASE (email + пароль) ---------- */
+function applySession(s, email){
+  if(!s || !s.access_token) return false;
+  cloudSession = {
+    access_token: s.access_token,
+    refresh_token: s.refresh_token || '',
+    expires_at: Date.now() + ((s.expires_in || 3600) - 90) * 1000,
+    email: email || (cloudSession && cloudSession.email) || ''
+  };
+  saveSession();
+  return true;
+}
+async function authReq(path, body){
+  if(!cloud) throw new Error('Сначала заполни URL и anon key');
+  const res = await fetch(base() + path, {
+    method:'POST',
+    headers:{ 'apikey': cloud.key, 'Content-Type':'application/json' },
+    body: JSON.stringify(body)
+  });
+  const data = await res.json().catch(()=>null);
+  if(!res.ok){
+    const m = data && (data.msg || data.message || data.error_description || data.error);
+    throw new Error(m || ('HTTP ' + res.status));
+  }
+  return data;
+}
+/* Токен доступа: обновляем сам, когда истёк */
+async function ensureToken(){
+  if(!cloudSession) throw new Error('Войди в Supabase (email + пароль)');
+  if(cloudSession.expires_at && Date.now() < cloudSession.expires_at) return cloudSession.access_token;
+  if(!cloudSession.refresh_token) throw new Error('Сессия истекла — войди снова');
+  const res = await fetch(base() + '/auth/v1/token?grant_type=refresh_token', {
+    method:'POST',
+    headers:{ 'apikey': cloud.key, 'Content-Type':'application/json' },
+    body: JSON.stringify({ refresh_token: cloudSession.refresh_token })
+  });
+  const data = await res.json().catch(()=>null);
+  if(!res.ok || !applySession(data, cloudSession.email)){
+    cloudSession = null; saveSession();
+    throw new Error('Сессия истекла — войди снова');
+  }
+  return cloudSession.access_token;
+}
+
+async function cloudReq(path, opts){
+  opts = opts || {};
+  const token = await ensureToken();
+  const res = await fetch(base() + path, {
+    method: opts.method || 'GET',
+    headers: Object.assign({
+      'apikey': cloud.key,
+      'Authorization': 'Bearer ' + token,
+      'Content-Type': 'application/json'
+    }, opts.headers || {}),
+    body: opts.body
+  });
+  if(!res.ok){
+    let msg = 'HTTP ' + res.status;
+    try{ const t = await res.text(); if(t) msg += ': ' + t.slice(0,150); }catch(e){}
+    throw new Error(msg);
+  }
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('json') ? res.json() : null;
+}
+
+/* Слияние: побеждает более свежая версия каждой задачи */
+function mergeFromCloud(d){
+  const localById = new Map(tasks.map(t=>[t.id,t]));
+  const trashById = new Map(trash.map(x=>[x.id, +x.at||0]));
+  let added=0, updated=0, removed=0;
+
+  for(const ct of (d.tasks||[])){
+    if(!ct || !ct.id || typeof ct.title !== 'string') continue;
+    const up = +ct.updatedAt || 0;
+    const lt = localById.get(ct.id);
+    if(!lt){
+      if((trashById.get(ct.id)||0) >= up) continue;   // у нас удалена позже
+      tasks.push(ct); localById.set(ct.id, ct); added++;
+    } else if(up > (+lt.updatedAt||0)){
+      Object.assign(lt, ct); updated++;
+    }
+  }
+  for(const r of (d.trash||[])){
+    if(!r || !r.id) continue;
+    const at = +r.at || 0;
+    const lt = localById.get(r.id);
+    if(lt){
+      if(at > (+lt.updatedAt||0)){
+        tasks = tasks.filter(t=>t.id!==r.id);
+        localById.delete(r.id); removed++;
+      }
+    } else if(at > (trashById.get(r.id)||0)){
+      trashById.set(r.id, at);
+    }
+  }
+  trash = [...trashById.entries()].map(([id,at])=>({id,at}))
+                        .filter(x => Date.now()-x.at < 90*86400000);
+  saveTrash();
+  return {added, updated, removed};
+}
+
+function setCloudState(txt){ const el = $('#cloudStatus'); if(el) el.textContent = txt; }
+
+function paintCloudBtn(){
+  const b = $('#btnCloud'); if(!b) return;
+  const on = !!cloud;
+  const suffix = !on ? '' : (!cloudSession ? ' · вход' : (!cloudKey ? ' 🔒' : ''));
+  b.innerHTML = '<span class="dot" style="background:' + (on && cloudSession ? '#fff' : '#666') +
+    ';box-shadow:' + (on && cloudSession ? '0 0 10px #fff' : 'none') + '"></span> Облако' + suffix;
+}
+
+function scheduleSync(){
+  if(!cloud || !cloudKey || syncBusy) return;
+  clearTimeout(syncTimer);
+  syncTimer = setTimeout(()=>{ syncNow(true); }, 5000);
+}
+
+async function syncNow(silent){
+  if(!cloud){ openCloud(); return false; }
+  if(!cloudKey){ openCloud(); setCloudState('🔑 Введи код синхронизации и нажми «Синхронизировать»'); return false; }
+  if(syncBusy) return false;
+  syncBusy = true;
+  setCloudState('☁ Синхронизация…');
+  try{
+    const rows = await cloudReq('/rest/v1/mono_sync?room=eq.' +
+      encodeURIComponent(cloud.room) + '&select=payload,updated');
+    if(Array.isArray(rows) && rows[0] && rows[0].payload){
+      const remote = await decryptPayload(rows[0].payload, cloudKey);
+      const m = mergeFromCloud(remote);
+      if(m.added || m.updated || m.removed){
+        render();
+        if(!silent) toast('Из облака: +' + m.added + ' ~' + m.updated + ' −' + m.removed);
+      }
+    }
+    const payload = await encryptPayload({tasks, trash, savedAt:Date.now()}, cloudKey);
+    await cloudReq('/rest/v1/mono_sync', {
+      method:'POST',
+      headers:{'Prefer':'resolution=merge-duplicates,return=minimal'},
+      body: JSON.stringify({ room:cloud.room, payload, updated:new Date().toISOString() })
+    });
+    cloud.last = Date.now(); saveCloud();
+    const hm = new Date().toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit'});
+    setCloudState('☁ Синхронизировано в ' + hm + ' · задач: ' + tasks.length);
+    if(!silent) toast('Облако обновлено ✓');
+    return true;
+  }catch(err){
+    setCloudState('✕ Ошибка: ' + err.message);
+    if(!silent) toast('Облако: ' + err.message);
+    return false;
+  }finally{
+    syncBusy = false; paintCloudBtn();
+  }
+}
+
+function openCloud(){
+  $('#cUrl').value = cloud ? cloud.url : CLOUD_URL;
+  $('#cKey').value  = cloud ? cloud.key  : CLOUD_KEY;
+  $('#cRoom').value = cloud ? cloud.room : CLOUD_ROOM;
+  $('#cCode').value = '';
+  if(cloudSession) $('#cEmail').value = cloudSession.email || '';
+  setCloudState(
+    !cloud            ? 'Облако не подключено — заполни URL и anon key → «Подключить»'
+    : !cloudSession   ? '☁ Подключено · не вошли — введи почту и пароль Supabase → «Войти»'
+    : !cloudKey       ? '🔑 Вошли: ' + cloudSession.email + ' · введи код синхронизации'
+    :                  '☁ Готово: ' + cloudSession.email + ' · можно синхронизировать');
+  openModal('cloudModal');
+  setTimeout(()=>{
+    (!cloud ? $('#cUrl') : (!cloudSession ? $('#cEmail') : (!cloudKey ? $('#cCode') : $('#cSync')))).focus();
+  }, 150);
+}
+
+$('#btnCloud').onclick = openCloud;
+
+$('#cConnect').onclick = async ()=>{
+  const url = $('#cUrl').value.trim();
+  const key = $('#cKey').value.trim();
+  const code = $('#cCode').value;
+  const room = $('#cRoom').value.trim() || CLOUD_ROOM || 'mono-' + Math.random().toString(36).slice(2,8);
+  if(!/^https:\/\//i.test(url)){ setCloudState('✕ Нужен https:// адрес Supabase'); return; }
+  if(key.length < 20){ setCloudState('✕ Похоже, это не anon key'); return; }
+  if(code.length < 6){ setCloudState('✕ Код синхронизации: минимум 6 символов'); return; }
+  try{
+    cloudKey = (await deriveKey(code)).key;
+    cloud = { url, key, room, created: (cloud && cloud.created) || Date.now() };
+    saveCloud(); paintCloudBtn();
+    $('#cCode').value = '';
+    const ok = await syncNow(false);
+    if(ok) closeModals();
+  }catch(err){ setCloudState('✕ ' + err.message); }
+};
+
+$('#cSync').onclick = async ()=>{
+  if(!cloud){ setCloudState('✕ Сначала подключи облако'); return; }
+  const code = $('#cCode').value;
+  if(!cloudKey){
+    if(code.length < 6){ setCloudState('✕ Введи код синхронизации'); return; }
+    try{ cloudKey = (await deriveKey(code)).key; }
+    catch(err){ setCloudState('✕ ' + err.message); return; }
+    $('#cCode').value = '';
+    setCloudState('🔑 Код принят');
+  }
+  await syncNow(false);
+};
+
+$('#cOff').onclick = ()=>{
+  if(!cloud){ setCloudState('Облако и так не подключено'); return; }
+  if(!confirm('Отключить облако? Задачи в браузере останутся, но синхронизация прекратится.')) return;
+  cloud = null; cloudKey = null; cloudSession = null;
+  try{ localStorage.removeItem(CLOUD_SESSION); }catch(e){}
+  saveCloud(); paintCloudBtn();
+  setCloudState('Отключено'); toast('Облако отключено');
+};
+
+/* ---------- КНОПКИ ВХОДА ---------- */
+function creds(){
+  const email = $('#cEmail').value.trim();
+  const pass  = $('#cPass').value;
+  if(!cloud) throw new Error('Сначала заполни URL и anon key → «Подключить»');
+  if(!email.includes('@')) throw new Error('Нужна настоящая почта');
+  if(pass.length < 6) throw new Error('Пароль: минимум 6 символов');
+  return { email, pass };
+}
+$('#cSignup').onclick = async ()=>{
+  let c; try{ c = creds(); }catch(e){ setCloudState('✕ ' + e.message); return; }
+  setCloudState('✨ Создаём аккаунт…');
+  try{
+    const d = await authReq('/auth/v1/signup', { email:c.email, password:c.pass });
+    if(d && d.session && applySession(d.session, c.email)){
+      setCloudState('🔑 Аккаунт создан · вошли: ' + c.email);
+      toast('Аккаунт Supabase создан');
+      $('#cPass').value = '';
+      await syncNow(false);
+    }else{
+      setCloudState('✉ Аккаунт создан — подтверди почту и нажми «Войти»');
+      toast('Проверь почту: письмо от Supabase');
+    }
+  }catch(err){ setCloudState('✕ ' + err.message); }
+};
+$('#cLogin').onclick = async ()=>{
+  let c; try{ c = creds(); }catch(e){ setCloudState('✕ ' + e.message); return; }
+  setCloudState('🔑 Входим…');
+  try{
+    const d = await authReq('/auth/v1/token?grant_type=password', { email:c.email, password:c.pass });
+    if(!applySession(d, c.email)) throw new Error('Сервер не вернул сессию');
+    setCloudState('🔑 Вошли: ' + c.email);
+    paintCloudBtn();
+    toast('Вход в Supabase выполнен');
+    $('#cPass').value = '';
+    await syncNow(false);
+  }catch(err){ setCloudState('✕ ' + err.message); }
+};
+$('#cLogout').onclick = ()=>{
+  if(!cloudSession){ setCloudState('Ты и так не вошёл'); return; }
+  cloudSession = null;
+  try{ localStorage.removeItem(CLOUD_SESSION); }catch(e){}
+  setCloudState('Вышли из аккаунта'); paintCloudBtn(); toast('Выход выполнен');
 };
 
 /* =========================================================
@@ -1417,8 +1823,13 @@ $('#today').textContent = new Date().toLocaleDateString('ru-RU',
 /* =========================================================
    СТАРТ
 ========================================================= */
+if(CLOUD_URL && CLOUD_KEY && !cloud){
+  cloud = { url:CLOUD_URL, key:CLOUD_KEY, room:CLOUD_ROOM || 'mono-main', created:Date.now() };
+  saveCloud();
+}
 load();
 render();
+paintCloudBtn();
 initLock();
 </script>
 </body>
